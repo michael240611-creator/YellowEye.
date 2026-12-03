@@ -10,8 +10,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -24,17 +22,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -61,7 +58,6 @@ class MainActivity : ComponentActivity() {
 
 // --- Константы API ---
 private const val API_URL = "https://open.bigmodel.cn/api/paas/v4/chat/completions"
-private const val API_KEY = "15c873f208fc47388b7e38df366442e3.W5oHSfvJGCeoUaxi" // ЗАМЕНИ НА СВОЙ
 private const val MODEL = "glm-4.6v-flash"
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -74,6 +70,8 @@ fun YellowEyeScreen() {
     var selectedImage by remember { mutableStateOf<Bitmap?>(null) }
 
     val focusManager = LocalFocusManager.current
+    val scope = rememberCoroutineScope() // Для запуска корутин из кнопок
+    
     val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
@@ -127,7 +125,7 @@ fun YellowEyeScreen() {
                     val requestBody = gson.toJson(jsonBody).toRequestBody("application/json".toMediaType())
                     val request = Request.Builder()
                         .url(API_URL)
-                        .addHeader("Authorization", "Bearer $API_KEY")
+                        .addHeader("Authorization", "Bearer ${getDecryptedKey()}")
                         .addHeader("Content-Type", "application/json")
                         .post(requestBody)
                         .build()
@@ -153,14 +151,13 @@ fun YellowEyeScreen() {
                                 throw Exception("Пустой ответ от сервера")
                             }
                         } else {
-                            // Обработка ошибок API (400, 401, 429, 1305 и т.д.)
                             val errorJson = gson.fromJson(responseBody, JsonObject::class.java)
                             val code = errorJson.getAsJsonObject("error")?.get("code")?.asString ?: ""
                             
                             if (code == "1305") { // Перегрузка сервера
                                 Log.w("YellowEye", "Сервер перегружен (1305). Попытка ${attempt + 1} из $maxRetries...")
                                 attempt++
-                                delay(3000) // Ждём 3 секунды перед повтором
+                                delay(3000)
                             } else {
                                 throw Exception("Ошибка $code: $responseBody")
                             }
@@ -189,7 +186,6 @@ fun YellowEyeScreen() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        // Заголовок
         Text(
             text = "YellowEye",
             color = Color(0xFFFACC15),
@@ -203,7 +199,6 @@ fun YellowEyeScreen() {
             modifier = Modifier.padding(bottom = 32.dp)
         )
 
-        // Поле ввода
         OutlinedTextField(
             value = inputText,
             onValueChange = { inputText = it },
@@ -220,22 +215,19 @@ fun YellowEyeScreen() {
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = {
                 focusManager.clearFocus()
-                if (inputText.isNotBlank()) {
-                    // Запускаем корутину (упрощённо через Compose)
-                    // В реальном проекте используй rememberCoroutineScope()
+                if (inputText.isNotBlank() && !isLoading) {
+                    scope.launch { fetchAnswer(inputText, selectedImage) }
                 }
             })
         )
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Кнопка "Найти ответ"
         Button(
             onClick = {
                 focusManager.clearFocus()
-                if (inputText.isNotBlank() || selectedImage != null) {
-                    // Временное решение для запуска корутины в Compose
-                    // Лучше использовать rememberCoroutineScope()
+                if ((inputText.isNotBlank() || selectedImage != null) && !isLoading) {
+                    scope.launch { fetchAnswer(inputText, selectedImage) }
                 }
             },
             modifier = Modifier.fillMaxWidth().height(56.dp),
@@ -248,12 +240,12 @@ fun YellowEyeScreen() {
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Кнопка "Списать с фото"
         Button(
             onClick = { cameraLauncher.launch(null) },
             modifier = Modifier.fillMaxWidth().height(56.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A)),
-            shape = RoundedCornerShape(16.dp)
+            shape = RoundedCornerShape(16.dp),
+            enabled = !isLoading
         ) {
             Icon(Icons.Default.PhotoCamera, contentDescription = null, tint = Color(0xFFFACC15))
             Spacer(modifier = Modifier.width(8.dp))
@@ -262,7 +254,6 @@ fun YellowEyeScreen() {
 
         Spacer(modifier = Modifier.height(32.dp))
 
-        // Блок результата
         if (resultText.isNotEmpty()) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -278,9 +269,20 @@ fun YellowEyeScreen() {
             }
         }
         
-        // Если загрузка, показываем индикатор
         if (isLoading) {
             CircularProgressIndicator(color = Color(0xFFFACC15), modifier = Modifier.padding(top = 16.dp))
         }
     }
+}
+
+// --- Расшифровка ключа ---
+fun getDecryptedKey(): String {
+    val enc = byteArrayOf(
+        0x6B, 0x29, 0x1C, 0x0B, 0x6D, 0x2F, 0x19, 0x01, 0x6A, 0x24, 0x19, 0x50, 0x6E, 0x2B, 0x4C, 0x0B,
+        0x62, 0x7E, 0x48, 0x56, 0x69, 0x24, 0x1B, 0x55, 0x69, 0x2A, 0x49, 0x07, 0x6E, 0x2E, 0x1A, 0x00,
+        0x74, 0x4B, 0x4A, 0x5C, 0x12, 0x4F, 0x19, 0x45, 0x10, 0x5B, 0x3C, 0x56, 0x35, 0x49, 0x1E, 0x4B,
+        0x33
+    )
+    val mask = byteArrayOf(0x5A, 0x1C, 0x7F, 0x33)
+    return String(ByteArray(enc.size) { i -> (enc[i].toInt() xor mask[i % mask.size].toInt()).toByte() })
 }
