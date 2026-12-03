@@ -70,8 +70,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.dnsoverhttps.DnsOverHttps // ДОБАВЛЕНО ДЛЯ ОБХОДА БЛОКИРОВКИ
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -173,11 +175,20 @@ fun YellowEyeScreen(
     val scope = rememberCoroutineScope()
     
     val client = remember {
+        // Настройка DoH (DNS over HTTPS) для обхода блокировок провайдера
+        val bootstrapClient = OkHttpClient()
+        val dns = DnsOverHttps.Builder()
+            .client(bootstrapClient)
+            .url("https://1.1.1.1/dns-query".toHttpUrl())
+            .build()
+
         OkHttpClient.Builder()
+            .dns(dns)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .build()
     }
+    
     val gson = remember { Gson() }
 
     val permissionLauncher = rememberLauncherForActivityResult(
