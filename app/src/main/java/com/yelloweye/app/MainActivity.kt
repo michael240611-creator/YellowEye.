@@ -90,7 +90,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private const val API_URL = "https://open.bigmodel.cn/api/paas/v4/chat/completions"
+// ТЕПЕРЬ ЗАПРОС ИДЕТ НА ТВОЙ CLOUDFLARE WORKER
+private const val API_URL = "https://yelloweye-proxy.michael24061.workers.dev"
 
 // Сжатие фото для быстрой отправки
 fun resizeBitmap(bitmap: Bitmap, maxSize: Int): Bitmap {
@@ -173,8 +174,8 @@ fun YellowEyeScreen(
     
     val client = remember {
         OkHttpClient.Builder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS) // Уменьшили таймаут для скорости
+            .readTimeout(15, TimeUnit.SECONDS)
             .build()
     }
     val gson = remember { Gson() }
@@ -195,7 +196,7 @@ fun YellowEyeScreen(
         uri?.let {
             val bitmap = getBitmapFromUri(context, it)
             if (bitmap != null) {
-                onCropImage(bitmap) // Отправляем в кроп
+                onCropImage(bitmap)
             }
         }
     }
@@ -211,7 +212,7 @@ fun YellowEyeScreen(
                 contentArray.add(mapOf("type" to "text", "text" to prompt))
                 
                 if (image != null) {
-                    // УМЕНЬШАЕМ ДО 640px И СЖИМАЕМ ДО 50% ДЛЯ СКОРОСТИ
+                    // Сжимаем до 640px и 50% качества
                     val resizedImage = resizeBitmap(image, 640)
                     val outputStream = ByteArrayOutputStream()
                     resizedImage.compress(Bitmap.CompressFormat.JPEG, 50, outputStream)
@@ -238,7 +239,7 @@ fun YellowEyeScreen(
                 val requestBody = gson.toJson(jsonBody).toRequestBody("application/json".toMediaType())
                 val request = Request.Builder()
                     .url(API_URL)
-                    .addHeader("Authorization", "Bearer ${getDecryptedKey()}")
+                    // Убрали заголовок Authorization! Воркер сам его добавит.
                     .addHeader("Content-Type", "application/json")
                     .post(requestBody)
                     .build()
@@ -661,15 +662,4 @@ fun CameraScreen(onPhotoTaken: (Bitmap) -> Unit, onClose: () -> Unit) {
             Text("Отмена", color = Color.White, fontSize = 18.sp)
         }
     }
-}
-
-fun getDecryptedKey(): String {
-    val enc = byteArrayOf(
-        0x6B, 0x29, 0x1C, 0x0B, 0x6D, 0x2F, 0x19, 0x01, 0x6A, 0x24, 0x19, 0x50, 0x6E, 0x2B, 0x4C, 0x0B,
-        0x62, 0x7E, 0x48, 0x56, 0x69, 0x24, 0x1B, 0x55, 0x69, 0x2A, 0x49, 0x07, 0x6E, 0x2E, 0x1A, 0x00,
-        0x74, 0x4B, 0x4A, 0x5C, 0x12, 0x4F, 0x19, 0x45, 0x10, 0x5B, 0x3C, 0x56, 0x35, 0x49, 0x1E, 0x4B,
-        0x33
-    )
-    val mask = byteArrayOf(0x5A, 0x1C, 0x7F, 0x33)
-    return String(ByteArray(enc.size) { i -> (enc[i].toInt() xor mask[i % mask.size].toInt()).toByte() })
 }
