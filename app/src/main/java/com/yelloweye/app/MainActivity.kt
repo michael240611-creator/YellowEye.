@@ -56,8 +56,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.IntOffset
@@ -173,8 +171,6 @@ fun YellowEyeScreen(
     val focusManager = LocalFocusManager.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    
-    val customFont = FontFamily(Font(R.font.custom_font))
     
     val client = remember {
         OkHttpClient.Builder()
@@ -316,7 +312,6 @@ fun YellowEyeScreen(
                 text = "you", 
                 color = Color.Red, 
                 fontSize = 42.sp, 
-                fontFamily = customFont,
                 fontWeight = FontWeight.Bold
             )
         }
