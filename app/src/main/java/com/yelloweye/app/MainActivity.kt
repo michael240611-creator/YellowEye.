@@ -2,6 +2,8 @@
 
 package com.yelloweye.app
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.util.Base64
@@ -22,22 +24,23 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 class MainActivity : ComponentActivity() {
@@ -57,7 +60,6 @@ class MainActivity : ComponentActivity() {
 }
 
 private const val API_URL = "https://open.bigmodel.cn/api/paas/v4/chat/completions"
-private const val MODEL = "glm-4.6v-flash"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -69,14 +71,18 @@ fun YellowEyeScreen() {
     var selectedImage by remember { mutableStateOf<Bitmap?>(null) }
 
     val focusManager = LocalFocusManager.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     
-    val client = OkHttpClient.Builder()
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .build()
-    val gson = Gson()
+    val client = remember {
+        OkHttpClient.Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
+    val gson = remember { Gson() }
 
+    // Лаунчер камеры (получение снимка)
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicturePreview()
     ) { bitmap ->
@@ -87,90 +93,114 @@ fun YellowEyeScreen() {
         }
     }
 
+    // Лаунчер разрешений (запрос доступа к камере)
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (isGranted) {
+            cameraLauncher.launch(null)
+        } else {
+            resultText = "Доступ к камере запрещен."
+            isError = true
+        }
+    }
+
+    // Функция запроса со стримингом (печать по буквам)
     suspend fun fetchAnswer(prompt: String, image: Bitmap?) {
         isLoading = true
         isError = false
         resultText = "Думаю..."
 
         withContext(Dispatchers.IO) {
-            var attempt = 0
-            val maxRetries = 3
-            var success = false
+            try {
+                val contentArray = mutableListOf<Map<String, Any>>()
+                contentArray.add(mapOf("type" to "text", "text" to prompt))
+                
+                if (image != null) {
+                    val outputStream = ByteArrayOutputStream()
+                    image.compress(Bitmap.CompressFormat.JPEG, 70, outputStream)
+                    val base64Image = Base64.encodeToString(outputStream.toByteArray(), Base64.NO_WRAP)
+                    contentArray.add(mapOf(
+                        "type" to "image_url",
+                        "image_url" to mapOf("url" to "data:image/jpeg;base64,$base64Image")
+                    ))
+                }
 
-            while (attempt < maxRetries && !success) {
-                try {
-                    val contentArray = mutableListOf<Map<String, Any>>()
-                    contentArray.add(mapOf("type" to "text", "text" to prompt))
-                    
-                    if (image != null) {
-                        val outputStream = ByteArrayOutputStream()
-                        image.compress(Bitmap.CompressFormat.JPEG, 80, outputStream)
-                        val base64Image = Base64.encodeToString(outputStream.toByteArray(), Base64.NO_WRAP)
-                        contentArray.add(mapOf(
-                            "type" to "image_url",
-                            "image_url" to mapOf("url" to "data:image/jpeg;base64,$base64Image")
-                        ))
-                    }
+                // Выбираем модель: быстрая для текста, визуальная для фото
+                val model = if (image != null) "glm-4.6v-flash" else "glm-4-flash"
 
-                    val jsonBody = mapOf(
-                        "model" to MODEL,
-                        "messages" to listOf(
-                            mapOf("role" to "user", "content" to contentArray)
-                        )
-                    )
+                val jsonBody = mapOf(
+                    "model" to model,
+                    "messages" to listOf(
+                        mapOf("role" to "system", "content" to "Отвечай максимально кратко. Только суть, без лишних слов."),
+                        mapOf("role" to "user", "content" to contentArray)
+                    ),
+                    "max_tokens" to 100,     // Обрубает длинные ответы
+                    "temperature" to 0.1,    // Убирает "творчество", ускоряет
+                    "stream" to true         // Включает потоковую передачу
+                )
 
-                    val requestBody = gson.toJson(jsonBody).toRequestBody("application/json".toMediaType())
-                    val request = Request.Builder()
-                        .url(API_URL)
-                        .addHeader("Authorization", "Bearer ${getDecryptedKey()}")
-                        .addHeader("Content-Type", "application/json")
-                        .post(requestBody)
-                        .build()
+                val requestBody = gson.toJson(jsonBody).toRequestBody("application/json".toMediaType())
+                val request = Request.Builder()
+                    .url(API_URL)
+                    .addHeader("Authorization", "Bearer ${getDecryptedKey()}")
+                    .addHeader("Content-Type", "application/json")
+                    .post(requestBody)
+                    .build()
 
-                    client.newCall(request).execute().use { response ->
-                        val responseBody = response.body?.string() ?: ""
-                        
-                        if (response.isSuccessful) {
-                            val jsonObject = gson.fromJson(responseBody, JsonObject::class.java)
-                            val text = jsonObject.getAsJsonArray("choices")
-                                ?.get(0)?.asJsonObject
-                                ?.getAsJsonObject("message")
-                                ?.get("content")?.asString
-
-                            if (!text.isNullOrEmpty()) {
-                                withContext(Dispatchers.Main) {
-                                    resultText = text
-                                    isError = false
-                                    isLoading = false
-                                    success = true
-                                }
-                            } else {
-                                throw Exception("Пустой ответ от сервера")
-                            }
-                        } else {
-                            val errorJson = gson.fromJson(responseBody, JsonObject::class.java)
-                            val code = errorJson.getAsJsonObject("error")?.get("code")?.asString ?: ""
-                            
-                            if (code == "1305") {
-                                Log.w("YellowEye", "Сервер перегружен. Попытка ${attempt + 1} из $maxRetries...")
-                                attempt++
-                                delay(3000)
-                            } else {
-                                throw Exception("Ошибка $code: $responseBody")
-                            }
-                        }
-                    }
-                } catch (e: Exception) {
-                    Log.e("YellowEye", "API Error", e)
-                    if (attempt >= maxRetries - 1) {
-                        withContext(Dispatchers.Main) {
-                            resultText = "Ошибка: ${e.message}"
+                // Асинхронный запрос + чтение по кускам
+                client.newCall(request).enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        scope.launch(Dispatchers.Main) {
+                            resultText = "Ошибка сети: ${e.message}"
                             isError = true
                             isLoading = false
                         }
                     }
-                    attempt++
-                    if (attempt < maxRetries) delay(2000)
+
+                    override fun onResponse(call: Call, response: Response) {
+                        response.body?.source()?.let { source ->
+                            var isFirstChunk = true
+                            while (!source.exhausted()) {
+                                val line = source.readUtf8Line() ?: continue
+                                if (line.startsWith("data: ")) {
+                                    val data = line.removePrefix("data: ").trim()
+                                    if (data == "[DONE]") break
+                                    if (data.isNotEmpty() && data != "null") {
+                                        try {
+                                            val jsonObject = gson.fromJson(data, JsonObject::class.java)
+                                            val delta = jsonObject.getAsJsonArray("choices")
+                                                ?.get(0)?.asJsonObject
+                                                ?.getAsJsonObject("delta")
+                                                ?.get("content")?.asString
+                                            
+                                            if (!delta.isNullOrEmpty()) {
+                                                scope.launch(Dispatchers.Main) {
+                                                    if (isFirstChunk) {
+                                                        resultText = delta // Заменяем "Думаю..."
+                                                        isFirstChunk = false
+                                                    } else {
+                                                        resultText += delta // Дописываем
+                                                    }
+                                                }
+                                            }
+                                        } catch (e: Exception) {
+                                            Log.e("YellowEye", "JSON parse error: ${e.message}")
+                                        }
+                                    }
+                                }
+                            }
+                            scope.launch(Dispatchers.Main) {
+                                isLoading = false
+                            }
+                        }
+                    }
+                })
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    resultText = "Ошибка: ${e.message}"
+                    isError = true
+                    isLoading = false
                 }
             }
         }
@@ -183,18 +213,8 @@ fun YellowEyeScreen() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Text(
-            text = "YellowEye",
-            color = Color(0xFFFACC15),
-            fontSize = 42.sp,
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            text = "Умный поиск решений",
-            color = Color.Gray,
-            fontSize = 18.sp,
-            modifier = Modifier.padding(bottom = 32.dp)
-        )
+        Text("YellowEye", color = Color(0xFFFACC15), fontSize = 42.sp, fontWeight = FontWeight.Bold)
+        Text("Умный поиск решений", color = Color.Gray, fontSize = 18.sp, modifier = Modifier.padding(bottom = 32.dp))
 
         OutlinedTextField(
             value = inputText,
@@ -238,7 +258,16 @@ fun YellowEyeScreen() {
         Spacer(modifier = Modifier.height(16.dp))
 
         Button(
-            onClick = { cameraLauncher.launch(null) },
+            onClick = {
+                when {
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED -> {
+                        cameraLauncher.launch(null)
+                    }
+                    else -> {
+                        permissionLauncher.launch(Manifest.permission.CAMERA)
+                    }
+                }
+            },
             modifier = Modifier.fillMaxWidth().height(56.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A)),
             shape = RoundedCornerShape(16.dp),
@@ -272,6 +301,7 @@ fun YellowEyeScreen() {
     }
 }
 
+// Расшифровка ключа
 fun getDecryptedKey(): String {
     val enc = byteArrayOf(
         0x6B, 0x29, 0x1C, 0x0B, 0x6D, 0x2F, 0x19, 0x01, 0x6A, 0x24, 0x19, 0x50, 0x6E, 0x2B, 0x4C, 0x0B,
