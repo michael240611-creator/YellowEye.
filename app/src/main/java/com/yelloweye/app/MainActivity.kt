@@ -45,7 +45,7 @@ class MainActivity : ComponentActivity() {
             val colorScheme = darkColorScheme(
                 background = Color(0xFF121212),
                 surface = Color(0xFF1E1E1E),
-                primary = Color(0xFFFFD700) // Желтый цвет
+                primary = Color(0xFFFFD700) // Желтый
             )
 
             MaterialTheme(colorScheme = colorScheme) {
@@ -65,12 +65,12 @@ fun MainScreen() {
     var aiResponse by remember { mutableStateOf("Здесь появится ответ...") }
     var isLoading by remember { mutableStateOf(false) }
 
-    // Твой API ключ от Google AI Studio
-    val apiKey = "ВСТАВЬ_СЮДА_СВОЙ_API_КЛЮЧ"
+    // ТВОЙ КЛЮЧ ОТ Z.AI
+    val apiKey = "74ebf5376a734b6fbf8b8935ef36c2d5.hv96lGkQc167Zdva"
 
     fun sendToAI(text: String? = null, bitmap: Bitmap? = null) {
-        if (apiKey == "ВСТАВЬ_СЮДА_СВОЙ_API_КЛЮЧ" || apiKey.isEmpty()) {
-            aiResponse = "Ошибка: Вставь API ключ в код MainActivity.kt!"
+        if (apiKey == "ВСТАВЬ_СЮДА_КЛЮЧ_ОТ_ZAI" || apiKey.isEmpty()) {
+            aiResponse = "Ошибка: Вставь ключ Z.ai в код MainActivity.kt!"
             return
         }
         
@@ -79,39 +79,50 @@ fun MainScreen() {
 
         scope.launch(Dispatchers.IO) {
             try {
-                val prompt = """
+                val promptText = """
                     Ты — умный помощник. Реши задачу или ответь на вопрос. 
                     Если это математика, дай только ответ или пошаговое решение.
                     Если это тест или фото с текстом, выбери правильный вариант или дай ответ.
                     Не ищи это в интернете. Будь кратким.
                 """.trimIndent()
 
-                val partsArray = JSONArray()
-                partsArray.put(JSONObject().put("text", prompt))
+                val contentArray = JSONArray()
+                
+                // Добавляем текст
+                contentArray.put(JSONObject().apply {
+                    put("type", "text")
+                    put("text", promptText + (if (!text.isNullOrEmpty()) "\n\nЗапрос: $text" else ""))
+                })
 
-                if (!text.isNullOrEmpty()) {
-                    partsArray.put(JSONObject().put("text", text))
-                }
-
+                // Добавляем фото (если есть)
                 if (bitmap != null) {
                     val outputStream = ByteArrayOutputStream()
                     bitmap.compress(Bitmap.CompressFormat.JPEG, 80, outputStream)
                     val base64Image = Base64.encodeToString(outputStream.toByteArray(), Base64.NO_WRAP)
                     
-                    val imageObj = JSONObject().apply {
-                        put("mime_type", "image/jpeg")
-                        put("data", base64Image)
-                    }
-                    partsArray.put(JSONObject().put("inline_data", imageObj))
+                    contentArray.put(JSONObject().apply {
+                        put("type", "image_url")
+                        put("image_url", JSONObject().apply {
+                            put("url", "data:image/jpeg;base64,$base64Image")
+                        })
+                    })
                 }
 
+                // Формируем JSON для Zhipu AI (Z.ai)
                 val json = JSONObject().apply {
-                    put("contents", JSONArray().put(JSONObject().put("parts", partsArray)))
+                    put("model", "glm-4v-flash") // Бесплатная модель с поддержкой зрения
+                    put("messages", JSONArray().put(JSONObject().apply {
+                        put("role", "user")
+                        put("content", contentArray)
+                    }))
                 }
 
                 val client = OkHttpClient()
                 val request = Request.Builder()
-                    .url("https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=$apiKey")
+                    // API-эндпоинт Zhipu
+                    .url("https://open.bigmodel.cn/api/paas/v4/chat/completions")
+                    .addHeader("Authorization", "Bearer $apiKey")
+                    .addHeader("Content-Type", "application/json")
                     .post(json.toString().toRequestBody("application/json".toMediaType()))
                     .build()
 
@@ -122,15 +133,13 @@ fun MainScreen() {
                     if (responseBody != null) {
                         try {
                             val jsonResponse = JSONObject(responseBody)
-                            val resultText = jsonResponse.getJSONArray("candidates")
+                            val resultText = jsonResponse.getJSONArray("choices")
                                 .getJSONObject(0)
-                                .getJSONObject("content")
-                                .getJSONArray("parts")
-                                .getJSONObject(0)
-                                .getString("text")
+                                .getJSONObject("message")
+                                .getString("content")
                             aiResponse = resultText
                         } catch (e: Exception) {
-                            aiResponse = "Ошибка обработки ответа."
+                            aiResponse = "Ошибка обработки ответа. Проверь ключ Z.ai."
                         }
                     } else {
                         aiResponse = "Пустой ответ от сервера."
@@ -146,7 +155,7 @@ fun MainScreen() {
         }
     }
 
-    // Запуск системной камеры (возвращает Bitmap)
+    // Запуск системной камеры
     val cameraLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.TakePicturePreview()
     ) { bitmap ->
