@@ -28,9 +28,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PhotoCamera
@@ -54,6 +56,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.IntOffset
@@ -90,10 +94,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-// ТЕПЕРЬ ЗАПРОС ИДЕТ НА ТВОЙ CLOUDFLARE WORKER
 private const val API_URL = "https://yelloweye-proxy.michael24061.workers.dev"
 
-// Сжатие фото для быстрой отправки
 fun resizeBitmap(bitmap: Bitmap, maxSize: Int): Bitmap {
     val width = bitmap.width
     val height = bitmap.height
@@ -132,7 +134,7 @@ fun YellowEyeApp() {
         CameraScreen(
             onPhotoTaken = { bitmap ->
                 showCamera = false
-                cropSource = bitmap // Отправляем в кроп
+                cropSource = bitmap
             },
             onClose = { showCamera = false }
         )
@@ -172,9 +174,11 @@ fun YellowEyeScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     
+    val customFont = FontFamily(Font(R.font.custom_font))
+    
     val client = remember {
         OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS) // Уменьшили таймаут для скорости
+            .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .build()
     }
@@ -212,7 +216,6 @@ fun YellowEyeScreen(
                 contentArray.add(mapOf("type" to "text", "text" to prompt))
                 
                 if (image != null) {
-                    // Сжимаем до 640px и 50% качества
                     val resizedImage = resizeBitmap(image, 640)
                     val outputStream = ByteArrayOutputStream()
                     resizedImage.compress(Bitmap.CompressFormat.JPEG, 50, outputStream)
@@ -239,7 +242,6 @@ fun YellowEyeScreen(
                 val requestBody = gson.toJson(jsonBody).toRequestBody("application/json".toMediaType())
                 val request = Request.Builder()
                     .url(API_URL)
-                    // Убрали заголовок Authorization! Воркер сам его добавит.
                     .addHeader("Content-Type", "application/json")
                     .post(requestBody)
                     .build()
@@ -302,7 +304,23 @@ fun YellowEyeScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Text("YellowEye", color = Color(0xFFFACC15), fontSize = 42.sp, fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "YellowEye", 
+                color = Color(0xFFFACC15), 
+                fontSize = 42.sp, 
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "you", 
+                color = Color.Red, 
+                fontSize = 42.sp, 
+                fontFamily = customFont,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        
         Text("Умный поиск решений", color = Color.Gray, fontSize = 18.sp, modifier = Modifier.padding(bottom = 24.dp))
 
         if (selectedImage != null) {
