@@ -1,5 +1,3 @@
-// settings.gradle.kts
-
 pluginManagement {
     repositories {
         maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") }
