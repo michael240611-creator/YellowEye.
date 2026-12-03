@@ -1,6 +1,6 @@
-// app/src/main/java/com/example/yelloweye/MainActivity.kt
+// app/src/main/java/com/yelloweye/app/MainActivity.kt
 
-package com.example.yelloweye
+package com.yelloweye.app
 
 import android.graphics.Bitmap
 import android.os.Bundle
@@ -56,7 +56,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-// --- Константы API ---
 private const val API_URL = "https://open.bigmodel.cn/api/paas/v4/chat/completions"
 private const val MODEL = "glm-4.6v-flash"
 
@@ -70,7 +69,7 @@ fun YellowEyeScreen() {
     var selectedImage by remember { mutableStateOf<Bitmap?>(null) }
 
     val focusManager = LocalFocusManager.current
-    val scope = rememberCoroutineScope() // Для запуска корутин из кнопок
+    val scope = rememberCoroutineScope()
     
     val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -78,7 +77,6 @@ fun YellowEyeScreen() {
         .build()
     val gson = Gson()
 
-    // Лаунчер для камеры
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicturePreview()
     ) { bitmap ->
@@ -89,7 +87,6 @@ fun YellowEyeScreen() {
         }
     }
 
-    // Функция запроса с ретраем для 1305
     suspend fun fetchAnswer(prompt: String, image: Bitmap?) {
         isLoading = true
         isError = false
@@ -154,8 +151,8 @@ fun YellowEyeScreen() {
                             val errorJson = gson.fromJson(responseBody, JsonObject::class.java)
                             val code = errorJson.getAsJsonObject("error")?.get("code")?.asString ?: ""
                             
-                            if (code == "1305") { // Перегрузка сервера
-                                Log.w("YellowEye", "Сервер перегружен (1305). Попытка ${attempt + 1} из $maxRetries...")
+                            if (code == "1305") {
+                                Log.w("YellowEye", "Сервер перегружен. Попытка ${attempt + 1} из $maxRetries...")
                                 attempt++
                                 delay(3000)
                             } else {
@@ -275,7 +272,6 @@ fun YellowEyeScreen() {
     }
 }
 
-// --- Расшифровка ключа ---
 fun getDecryptedKey(): String {
     val enc = byteArrayOf(
         0x6B, 0x29, 0x1C, 0x0B, 0x6D, 0x2F, 0x19, 0x01, 0x6A, 0x24, 0x19, 0x50, 0x6E, 0x2B, 0x4C, 0x0B,
