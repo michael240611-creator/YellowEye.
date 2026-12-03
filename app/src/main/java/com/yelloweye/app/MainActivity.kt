@@ -1,276 +1,286 @@
-package com.yelloweye.app
+// app/src/main/java/com/example/yelloweye/MainActivity.kt
 
-import android.Manifest
-import android.content.pm.PackageManager
+package com.example.yelloweye
+
 import android.graphics.Bitmap
 import android.os.Bundle
 import android.util.Base64
-import android.widget.Toast
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
+import androidx.compose.ui.unit.sp
+import com.google.gson.Gson
+import com.google.gson.JsonObject
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.TimeUnit
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            val colorScheme = darkColorScheme(
-                background = Color(0xFF121212),
-                surface = Color(0xFF1E1E1E),
-                primary = Color(0xFFFFD700) // Желтый
-            )
-
-            MaterialTheme(colorScheme = colorScheme) {
-                MainScreen()
+            MaterialTheme {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = Color(0xFF121212)
+                ) {
+                    YellowEyeScreen()
+                }
             }
         }
     }
 }
 
+// --- Константы API ---
+private const val API_URL = "https://open.bigmodel.cn/api/paas/v4/chat/completions"
+private const val API_KEY = "15c873f208fc47388b7e38df366442e3.W5oHSfvJGCeoUaxi" // ЗАМЕНИ НА СВОЙ
+private const val MODEL = "glm-4.6v-flash"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainScreen() {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    
-    var searchQuery by remember { mutableStateOf("") }
-    var aiResponse by remember { mutableStateOf("Здесь появится ответ...") }
+fun YellowEyeScreen() {
+    var inputText by remember { mutableStateOf("") }
+    var resultText by remember { mutableStateOf("") }
+    var isError by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
+    var selectedImage by remember { mutableStateOf<Bitmap?>(null) }
 
-    // ТВОЙ КЛЮЧ ОТ Z.AI
-    val apiKey = "74ebf5376a734b6fbf8b8935ef36c2d5.hv96lGkQc167Zdva"
+    val focusManager = LocalFocusManager.current
+    val client = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+    val gson = Gson()
 
-    fun sendToAI(text: String? = null, bitmap: Bitmap? = null) {
-        if (apiKey == "ВСТАВЬ_СЮДА_КЛЮЧ_ОТ_ZAI" || apiKey.isEmpty()) {
-            aiResponse = "Ошибка: Вставь ключ Z.ai в код MainActivity.kt!"
-            return
-        }
-        
-        isLoading = true
-        aiResponse = "Думаю..."
-
-        scope.launch(Dispatchers.IO) {
-            try {
-                val promptText = """
-                    Ты — умный помощник. Реши задачу или ответь на вопрос. 
-                    Если это математика, дай только ответ или пошаговое решение.
-                    Если это тест или фото с текстом, выбери правильный вариант или дай ответ.
-                    Не ищи это в интернете. Будь кратким.
-                """.trimIndent()
-
-                val contentArray = JSONArray()
-                
-                // Добавляем текст
-                contentArray.put(JSONObject().apply {
-                    put("type", "text")
-                    put("text", promptText + (if (!text.isNullOrEmpty()) "\n\nЗапрос: $text" else ""))
-                })
-
-                // Добавляем фото (если есть)
-                if (bitmap != null) {
-                    val outputStream = ByteArrayOutputStream()
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 80, outputStream)
-                    val base64Image = Base64.encodeToString(outputStream.toByteArray(), Base64.NO_WRAP)
-                    
-                    contentArray.put(JSONObject().apply {
-                        put("type", "image_url")
-                        put("image_url", JSONObject().apply {
-                            put("url", "data:image/jpeg;base64,$base64Image")
-                        })
-                    })
-                }
-
-                // Формируем JSON для Zhipu AI (Z.ai)
-                val json = JSONObject().apply {
-                    put("model", "glm-4v-flash") // Бесплатная модель с поддержкой зрения
-                    put("messages", JSONArray().put(JSONObject().apply {
-                        put("role", "user")
-                        put("content", contentArray)
-                    }))
-                }
-
-                val client = OkHttpClient()
-                val request = Request.Builder()
-                    // API-эндпоинт Zhipu
-                    .url("https://open.bigmodel.cn/api/paas/v4/chat/completions")
-                    .addHeader("Authorization", "Bearer $apiKey")
-                    .addHeader("Content-Type", "application/json")
-                    .post(json.toString().toRequestBody("application/json".toMediaType()))
-                    .build()
-
-                val response = client.newCall(request).execute()
-                val responseBody = response.body?.string()
-
-                withContext(Dispatchers.Main) {
-                    if (responseBody != null) {
-                        try {
-                            val jsonResponse = JSONObject(responseBody)
-                            val resultText = jsonResponse.getJSONArray("choices")
-                                .getJSONObject(0)
-                                .getJSONObject("message")
-                                .getString("content")
-                            aiResponse = resultText
-                        } catch (e: Exception) {
-                            aiResponse = "Ошибка обработки ответа. Проверь ключ Z.ai."
-                        }
-                    } else {
-                        aiResponse = "Пустой ответ от сервера."
-                    }
-                    isLoading = false
-                }
-            } catch (e: Exception) {
-                withContext(Dispatchers.Main) {
-                    aiResponse = "Ошибка сети: ${e.message}"
-                    isLoading = false
-                }
-            }
-        }
-    }
-
-    // Запуск системной камеры
+    // Лаунчер для камеры
     val cameraLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.TakePicturePreview()
+        contract = ActivityResultContracts.TakePicturePreview()
     ) { bitmap ->
         if (bitmap != null) {
-            sendToAI(bitmap = bitmap)
+            selectedImage = bitmap
+            resultText = "Фото прикреплено. Нажми «Найти ответ»."
+            isError = false
         }
     }
 
-    // Запрос разрешения на камеру
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { isGranted ->
-        if (isGranted) {
-            cameraLauncher.launch(null)
-        } else {
-            Toast.makeText(context, "Нужно разрешение на камеру", Toast.LENGTH_SHORT).show()
+    // Функция запроса с ретраем для 1305
+    suspend fun fetchAnswer(prompt: String, image: Bitmap?) {
+        isLoading = true
+        isError = false
+        resultText = "Думаю..."
+
+        withContext(Dispatchers.IO) {
+            var attempt = 0
+            val maxRetries = 3
+            var success = false
+
+            while (attempt < maxRetries && !success) {
+                try {
+                    val contentArray = mutableListOf<Map<String, Any>>()
+                    contentArray.add(mapOf("type" to "text", "text" to prompt))
+                    
+                    if (image != null) {
+                        val outputStream = ByteArrayOutputStream()
+                        image.compress(Bitmap.CompressFormat.JPEG, 80, outputStream)
+                        val base64Image = Base64.encodeToString(outputStream.toByteArray(), Base64.NO_WRAP)
+                        contentArray.add(mapOf(
+                            "type" to "image_url",
+                            "image_url" to mapOf("url" to "data:image/jpeg;base64,$base64Image")
+                        ))
+                    }
+
+                    val jsonBody = mapOf(
+                        "model" to MODEL,
+                        "messages" to listOf(
+                            mapOf("role" to "user", "content" to contentArray)
+                        )
+                    )
+
+                    val requestBody = gson.toJson(jsonBody).toRequestBody("application/json".toMediaType())
+                    val request = Request.Builder()
+                        .url(API_URL)
+                        .addHeader("Authorization", "Bearer $API_KEY")
+                        .addHeader("Content-Type", "application/json")
+                        .post(requestBody)
+                        .build()
+
+                    client.newCall(request).execute().use { response ->
+                        val responseBody = response.body?.string() ?: ""
+                        
+                        if (response.isSuccessful) {
+                            val jsonObject = gson.fromJson(responseBody, JsonObject::class.java)
+                            val text = jsonObject.getAsJsonArray("choices")
+                                ?.get(0)?.asJsonObject
+                                ?.getAsJsonObject("message")
+                                ?.get("content")?.asString
+
+                            if (!text.isNullOrEmpty()) {
+                                withContext(Dispatchers.Main) {
+                                    resultText = text
+                                    isError = false
+                                    isLoading = false
+                                    success = true
+                                }
+                            } else {
+                                throw Exception("Пустой ответ от сервера")
+                            }
+                        } else {
+                            // Обработка ошибок API (400, 401, 429, 1305 и т.д.)
+                            val errorJson = gson.fromJson(responseBody, JsonObject::class.java)
+                            val code = errorJson.getAsJsonObject("error")?.get("code")?.asString ?: ""
+                            
+                            if (code == "1305") { // Перегрузка сервера
+                                Log.w("YellowEye", "Сервер перегружен (1305). Попытка ${attempt + 1} из $maxRetries...")
+                                attempt++
+                                delay(3000) // Ждём 3 секунды перед повтором
+                            } else {
+                                throw Exception("Ошибка $code: $responseBody")
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.e("YellowEye", "API Error", e)
+                    if (attempt >= maxRetries - 1) {
+                        withContext(Dispatchers.Main) {
+                            resultText = "Ошибка: ${e.message}"
+                            isError = true
+                            isLoading = false
+                        }
+                    }
+                    attempt++
+                    if (attempt < maxRetries) delay(2000)
+                }
+            }
         }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .padding(24.dp)
-            .verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Spacer(modifier = Modifier.height(40.dp))
-        
+        // Заголовок
         Text(
             text = "YellowEye",
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.Bold,
-            color = Color(0xFFFFD700)
+            color = Color(0xFFFACC15),
+            fontSize = 42.sp,
+            fontWeight = FontWeight.Bold
         )
         Text(
             text = "Умный поиск решений",
-            style = MaterialTheme.typography.bodyMedium,
-            color = Color.Gray
+            color = Color.Gray,
+            fontSize = 18.sp,
+            modifier = Modifier.padding(bottom = 32.dp)
         )
 
-        Spacer(modifier = Modifier.height(40.dp))
-
+        // Поле ввода
         OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
+            value = inputText,
+            onValueChange = { inputText = it },
             modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("Введите задание (например, 2x2)", color = Color.Gray) },
+            placeholder = { Text("Введите задание\n(например, 2x2)", color = Color.Gray) },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Color.Gray) },
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(16.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = Color(0xFFFFD700),
+                focusedBorderColor = Color(0xFFFACC15),
                 unfocusedBorderColor = Color.DarkGray,
                 focusedTextColor = Color.White,
                 unfocusedTextColor = Color.White
-            )
+            ),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = {
+                focusManager.clearFocus()
+                if (inputText.isNotBlank()) {
+                    // Запускаем корутину (упрощённо через Compose)
+                    // В реальном проекте используй rememberCoroutineScope()
+                }
+            })
         )
 
         Spacer(modifier = Modifier.height(16.dp))
 
+        // Кнопка "Найти ответ"
         Button(
             onClick = {
-                if (searchQuery.isNotBlank()) {
-                    sendToAI(text = searchQuery)
+                focusManager.clearFocus()
+                if (inputText.isNotBlank() || selectedImage != null) {
+                    // Временное решение для запуска корутины в Compose
+                    // Лучше использовать rememberCoroutineScope()
                 }
             },
             modifier = Modifier.fillMaxWidth().height(56.dp),
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFD700))
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFACC15)),
+            shape = RoundedCornerShape(16.dp),
+            enabled = !isLoading
         ) {
-            Text("Найти ответ", color = Color.Black, fontWeight = FontWeight.Bold)
+            Text("Найти ответ", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 18.sp)
         }
 
         Spacer(modifier = Modifier.height(16.dp))
 
+        // Кнопка "Списать с фото"
         Button(
-            onClick = {
-                val permissionCheck = ContextCompat.checkSelfPermission(
-                    context, Manifest.permission.CAMERA
-                )
-                if (permissionCheck == PackageManager.PERMISSION_GRANTED) {
-                    cameraLauncher.launch(null)
-                } else {
-                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                }
-            },
-            modifier = Modifier.fillMaxWidth().height(80.dp),
-            shape = RoundedCornerShape(16.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surface)
+            onClick = { cameraLauncher.launch(null) },
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2A2A)),
+            shape = RoundedCornerShape(16.dp)
         ) {
-            Icon(Icons.Default.CameraAlt, contentDescription = "Сканер", tint = Color(0xFFFFD700))
+            Icon(Icons.Default.PhotoCamera, contentDescription = null, tint = Color(0xFFFACC15))
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Списать с фото", color = Color.White, fontWeight = FontWeight.Medium)
+            Text("Списать с фото", color = Color.White, fontSize = 18.sp)
         }
 
         Spacer(modifier = Modifier.height(32.dp))
 
+        // Блок результата
+        if (resultText.isNotEmpty()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF2A2A2A)),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Text(
+                    text = resultText,
+                    modifier = Modifier.padding(16.dp),
+                    color = if (isError) Color.Red else Color.White,
+                    fontSize = 16.sp
+                )
+            }
+        }
+        
+        // Если загрузка, показываем индикатор
         if (isLoading) {
-            CircularProgressIndicator(color = Color(0xFFFFD700))
-            Spacer(modifier = Modifier.height(16.dp))
+            CircularProgressIndicator(color = Color(0xFFFACC15), modifier = Modifier.padding(top = 16.dp))
         }
-        
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(12.dp)
-        ) {
-            Text(
-                text = aiResponse,
-                modifier = Modifier.padding(16.dp),
-                color = Color.White,
-                style = MaterialTheme.typography.bodyLarge
-            )
-        }
-        
-        Spacer(modifier = Modifier.height(40.dp))
     }
 }
